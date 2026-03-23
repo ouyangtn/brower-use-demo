@@ -1,27 +1,53 @@
+version: '3.8'
+
 services:
-  browser-use:
-    build:
-      context: .
-    image: browser-use-demo:latest
-    environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-    volumes:
-      - ./validate_env.py:/home/browseruse/validate_env.py
-      - ${HOME}/.anthropic:/home/browseruse/.anthropic
+  api:
+    build: .
     ports:
-      - "${VNC_PORT:-5900}:5900"  # VNC
-      - "${STREAMLIT_PORT:-8501}:8501"  # Streamlit
-      - "${NOVNC_PORT:-6080}:6080"  # noVNC
-      - "${HTTP_PORT:-8080}:8080"  # HTTP server
-    stdin_open: true
-    tty: true
-    env_file:
-      - .env
-    develop:
-      watch:
-        - path: ./browser_use_demo
-          action: sync+restart
-          target: /home/browseruse/browser_use_demo
-        - path: ./validate_env.py
-          action: rebuild
-          target: /home/browseruse/validate_env.py
+      - "8000:8000"
+    depends_on:
+      - db
+      - redis
+      - vnc
+    environment:
+      - DATABASE_URL=postgresql://user:password@db:5432/browser_use
+      - REDIS_URL=redis://redis:6379/0
+      - VNC_SERVER=vnc:5900
+      - VNC_PASSWORD=password
+    volumes:
+      - .:/app
+    networks:
+      - browser-use-network
+
+  db:
+    image: postgres:15
+    environment:
+      - POSTGRES_USER=user
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=browser_use
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - browser-use-network
+
+  redis:
+    image: redis:7
+    networks:
+      - browser-use-network
+
+  vnc:
+    image: consol/ubuntu-xfce-vnc
+    ports:
+      - "5900:5900"
+      - "6901:6901"
+    environment:
+      - VNC_PW=password
+    networks:
+      - browser-use-network
+
+volumes:
+  postgres_data:
+
+networks:
+  browser-use-network:
+    driver: bridge

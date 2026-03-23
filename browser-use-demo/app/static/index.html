@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Browser Use Demo</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- noVNC for VNC connection -->
+    <script src="https://novnc.com/download/noVNC.v1.3.0.min.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto p-4">
+        <h1 class="text-3xl font-bold mb-6 text-center text-gray-800">Browser Use Demo</h1>
+        
+        <!-- Session Creation -->
+        <div class="bg-white rounded-lg shadow p-6 mb-6">
+            <h2 class="text-xl font-semibold mb-4">Create Session</h2>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="md:col-span-2">
+                    <label for="api-key" class="block text-sm font-medium text-gray-700 mb-1">Anthropic API Key</label>
+                    <input type="text" id="api-key" placeholder="Enter your Anthropic API key" class="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div class="flex items-end">
+                    <button id="create-session" class="w-full p-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 transition-colors">Create Session</button>
+                </div>
+            </div>
+            <div id="session-info" class="mt-4 hidden">
+                <div class="p-3 bg-green-50 border border-green-200 rounded-md">
+                    <p class="text-green-800">Session created successfully!</p>
+                    <p class="text-sm text-green-600 mt-1">Session ID: <span id="session-id"></span></p>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Main Content -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Chat Section -->
+            <div class="bg-white rounded-lg shadow p-6">
+                <h2 class="text-xl font-semibold mb-4">Chat</h2>
+                <div id="chat-messages" class="h-80 overflow-y-auto border border-gray-200 rounded-md p-4 mb-4 bg-gray-50">
+                    <!-- Messages will be added here -->
+                </div>
+                <div class="flex">
+                    <input type="text" id="message-input" placeholder="Type your message..." class="flex-1 p-2 border border-gray-300 rounded-l-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button id="send-message" class="p-2 bg-blue-500 text-white rounded-r-md hover:bg-blue-600 transition-colors">Send</button>
+                </div>
+            </div>
+            
+            <!-- Browser Section -->
+            <div class="bg-white rounded-lg shadow p-6">
+                <h2 class="text-xl font-semibold mb-4">Browser</h2>
+                <div id="vnc-container" class="h-80 border border-gray-200 rounded-md bg-gray-900 flex items-center justify-center">
+                    <div id="vnc-placeholder" class="text-center text-gray-500">
+                        <p>Click "Connect VNC" to view the browser</p>
+                    </div>
+                    <canvas id="vnc-canvas" class="hidden w-full h-full"></canvas>
+                </div>
+                <div class="mt-4 flex justify-between">
+                    <button id="connect-vnc" class="p-2 bg-green-500 text-white rounded-md hover:bg-green-600 transition-colors">Connect VNC</button>
+                    <button id="reset-browser" class="p-2 bg-gray-500 text-white rounded-md hover:bg-gray-600 transition-colors">Reset Browser</button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Session Management -->
+        <div class="bg-white rounded-lg shadow p-6 mt-6">
+            <h2 class="text-xl font-semibold mb-4">Session Management</h2>
+            <button id="end-session" class="p-2 bg-red-500 text-white rounded-md hover:bg-red-600 transition-colors">End Session</button>
+        </div>
+    </div>
+    
+    <script>
+        // 全局变量
+        let sessionId = null;
+        let ws = null;
+        let rfb = null;
+        
+        // DOM 元素
+        const createSessionBtn = document.getElementById('create-session');
+        const apiKeyInput = document.getElementById('api-key');
+        const sessionInfo = document.getElementById('session-info');
+        const sessionIdElement = document.getElementById('session-id');
+        const chatMessages = document.getElementById('chat-messages');
+        const messageInput = document.getElementById('message-input');
+        const sendMessageBtn = document.getElementById('send-message');
+        const connectVncBtn = document.getElementById('connect-vnc');
+        const resetBrowserBtn = document.getElementById('reset-browser');
+        const endSessionBtn = document.getElementById('end-session');
+        const vncPlaceholder = document.getElementById('vnc-placeholder');
+        const vncCanvas = document.getElementById('vnc-canvas');
+        
+        // 创建会话
+        createSessionBtn.addEventListener('click', async () => {
+            const apiKey = apiKeyInput.value.trim();
+            if (!apiKey) {
+                alert('Please enter your Anthropic API key');
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/sessions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        api_key: apiKey,
+                        model: 'claude-sonnet-4-5-20250929',
+                        system_prompt: ''
+                    })
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Failed to create session');
+                }
+                
+                const data = await response.json();
+                sessionId = data.session_id;
+                sessionIdElement.textContent = sessionId;
+                sessionInfo.classList.remove('hidden');
+                
+                // 建立 WebSocket 连接
+                establishWebSocketConnection();
+                
+                // 加载聊天历史
+                loadChatHistory();
+                
+            } catch (error) {
+                console.error('Error creating session:', error);
+                alert('Failed to create session. Please try again.');
+            }
+        });
+        
+        // 建立 WebSocket 连接
+        function establishWebSocketConnection() {
+            if (!sessionId) return;
+            
+            // 关闭现有的连接
+            if (ws) {
+                ws.close();
+            }
+            
+            // 创建新的 WebSocket 连接
+            ws = new WebSocket(`ws://${window.location.host}/ws/sessions/${sessionId}`);
+            
+            ws.onopen = () => {
+                console.log('WebSocket connected');
+            };
+            
+            ws.onmessage = (event) => {
+                try {
+                    const message = JSON.parse(event.data);
+                    console.log('WebSocket message:', message);
+                    
+                    // 处理不同类型的消息
+                    if (message.type === 'text') {
+                        addMessage('assistant', message.data.text || JSON.stringify(message.data));
+                    } else if (message.type === 'tool_use') {
+                        addMessage('assistant', `Tool used: ${message.data.name}`);
+                    } else if (message.type === 'tool_result') {
+                        addMessage('tool', message.data.output || 'Tool executed');
+                        // 如果有图片，显示图片
+                        if (message.data.base64_image) {
+                            addImage(message.data.base64_image);
+                        }
+                    } else if (message.type === 'error') {
+                        addMessage('error', message.data);
+                    }
+                } catch (error) {
+                    console.error('Error processing WebSocket message:', error);
+                }
+            };
+            
+            ws.onclose = () => {
+                console.log('WebSocket disconnected');
+            };
+            
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+            };
+        }
+        
+        // 发送消息
+        sendMessageBtn.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+        
+        async function sendMessage() {
+            if (!sessionId) {
+                alert('Please create a session first');
+                return;
+            }
+            
+            const message = messageInput.value.trim();
+            if (!message) return;
+            
+            // 添加用户消息到界面
+            addMessage('user', message);
+            messageInput.value = '';
+            
+            try {
+                const response = await fetch(`/api/sessions/${sessionId}/messages`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ content: message })
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Failed to send message');
+                }
+                
+                const data = await response.json();
+                console.log('Message sent:', data);
+                
+            } catch (error) {
+                console.error('Error sending message:', error);
+                addMessage('error', 'Failed to send message. Please try again.');
+            }
+        }
+        
+        // 加载聊天历史
+        async function loadChatHistory() {
+            if (!sessionId) return;
+            
+            try {
+                const response = await fetch(`/api/sessions/${sessionId}/messages`);
+                
+                if (!response.ok) {
+                    throw new Error('Failed to load chat history');
+                }
+                
+                const messages = await response.json();
+                
+                // 清空聊天记录
+                chatMessages.innerHTML = '';
+                
+                // 添加历史消息
+                messages.forEach(msg => {
+                    if (msg.role === 'user' || msg.role === 'assistant') {
+                        addMessage(msg.role, msg.content);
+                    }
+                });
+                
+            } catch (error) {
+                console.error('Error loading chat history:', error);
+            }
+        }
+        
+        // 连接 VNC
+        connectVncBtn.addEventListener('click', async () => {
+            if (!sessionId) {
+                alert('Please create a session first');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/sessions/${sessionId}/vnc`);
+                
+                if (!response.ok) {
+                    throw new Error('Failed to get VNC info');
+                }
+                
+                const vncInfo = await response.json();
+                console.log('VNC info:', vncInfo);
+                
+                // 显示 VNC 画布
+                vncPlaceholder.classList.add('hidden');
+                vncCanvas.classList.remove('hidden');
+                
+                // 连接 noVNC
+                rfb = new RFB(
+                    document.getElementById('vnc-canvas'),
+                    vncInfo.url,
+                    {
+                        credentials: {
+                            password: vncInfo.password
+                        }
+                    }
+                );
+                
+                rfb.addEventListener('connect', () => {
+                    console.log('VNC connected');
+                });
+                
+                rfb.addEventListener('disconnect', () => {
+                    console.log('VNC disconnected');
+                });
+                
+                rfb.addEventListener('error', (e) => {
+                    console.error('VNC error:', e.detail);
+                    alert('Failed to connect to VNC. Please try again.');
+                });
+                
+            } catch (error) {
+                console.error('Error connecting to VNC:', error);
+                alert('Failed to connect to VNC. Please try again.');
+            }
+        });
+        
+        // 重置浏览器
+        resetBrowserBtn.addEventListener('click', async () => {
+            if (!sessionId) {
+                alert('Please create a session first');
+                return;
+            }
+            
+            try {
+                // 发送消息重置浏览器
+                await fetch(`/api/sessions/${sessionId}/messages`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ content: 'Please reset the browser to about:blank' })
+                });
+                
+            } catch (error) {
+                console.error('Error resetting browser:', error);
+                alert('Failed to reset browser. Please try again.');
+            }
+        });
+        
+        // 结束会话
+        endSessionBtn.addEventListener('click', async () => {
+            if (!sessionId) {
+                alert('Please create a session first');
+                return;
+            }
+            
+            if (!confirm('Are you sure you want to end this session?')) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(`/api/sessions/${sessionId}`, {
+                    method: 'DELETE'
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Failed to end session');
+                }
+                
+                const data = await response.json();
+                console.log('Session ended:', data);
+                
+                // 重置状态
+                sessionId = null;
+                sessionInfo.classList.add('hidden');
+                chatMessages.innerHTML = '';
+                
+                // 关闭 WebSocket 连接
+                if (ws) {
+                    ws.close();
+                    ws = null;
+                }
+                
+                // 关闭 VNC 连接
+                if (rfb) {
+                    rfb.disconnect();
+                    rfb = null;
+                }
+                
+                // 显示 VNC 占位符
+                vncCanvas.classList.add('hidden');
+                vncPlaceholder.classList.remove('hidden');
+                
+                alert('Session ended successfully');
+                
+            } catch (error) {
+                console.error('Error ending session:', error);
+                alert('Failed to end session. Please try again.');
+            }
+        });
+        
+        // 添加消息到聊天界面
+        function addMessage(role, content) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `mb-4 ${role === 'user' ? 'text-right' : 'text-left'}`;
+            
+            let roleClass = '';
+            let roleText = '';
+            
+            switch (role) {
+                case 'user':
+                    roleClass = 'bg-blue-100 text-blue-800';
+                    roleText = 'You';
+                    break;
+                case 'assistant':
+                    roleClass = 'bg-gray-100 text-gray-800';
+                    roleText = 'Claude';
+                    break;
+                case 'tool':
+                    roleClass = 'bg-green-100 text-green-800';
+                    roleText = 'Tool';
+                    break;
+                case 'error':
+                    roleClass = 'bg-red-100 text-red-800';
+                    roleText = 'Error';
+                    break;
+                default:
+                    roleClass = 'bg-gray-100 text-gray-800';
+                    roleText = role;
+            }
+            
+            messageDiv.innerHTML = `
+                <div class="inline-block max-w-[80%] p-3 rounded-lg ${roleClass}">
+                    <strong class="block mb-1">${roleText}</strong>
+                    <p>${content}</p>
+                </div>
+            `;
+            
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+        
+        // 添加图片到聊天界面
+        function addImage(base64Image) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'mb-4 text-left';
+            
+            messageDiv.innerHTML = `
+                <div class="inline-block max-w-[80%] p-3 rounded-lg bg-gray-100">
+                    <strong class="block mb-1">Screenshot</strong>
+                    <img src="data:image/png;base64,${base64Image}" class="max-w-full rounded">
+                </div>
+            `;
+            
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+    </script>
+</body>
+</html>

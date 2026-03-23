@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy
+# psycopg2-binary  本地启动测试，不建议在生产环境中使用，故先暂时注释掉该依赖
+pydantic
+pydantic-settings
+python-dotenv
+anthropic
+playwright
+redis

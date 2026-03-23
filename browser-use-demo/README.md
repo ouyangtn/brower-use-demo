@@ -1,6 +1,15 @@
 # Browser Automation Demo with Claude
 
-A complete reference implementation for building browser automation with Claude using Playwright. This demo provides a containerized Streamlit interface showcasing how to give Claude the ability to navigate websites, interact with DOM elements, extract content, and fill forms.
+A complete reference implementation for building browser automation with Claude using Playwright. This demo provides a containerized FastAPI backend with a simple HTML/JS frontend, showcasing how to give Claude the ability to navigate websites, interact with DOM elements, extract content, and fill forms.
+
+## What's New
+
+- **Replaced Streamlit with FastAPI**: Modern, high-performance backend API
+- **Real-time progress via WebSocket**: Get live updates during browser operations
+- **Improved session management**: Support for multiple concurrent sessions
+- **Database persistence**: Chat history is stored in SQLite/PostgreSQL
+- **Simplified frontend**: Clean, responsive HTML/JS interface
+- **Enhanced VNC integration**: Direct VNC connection from the frontend
 
 ## Overview
 
@@ -23,17 +32,49 @@ This demo implements a custom browser tool that enables Claude to interact with 
 
 ## Quick Start
 
-### Prerequisites
+### Option 1: Local Development (No Docker)
+
+#### Prerequisites
+
+- Python 3.11+
+- Anthropic API key
+- Playwright browsers
+
+#### Setup
+
+1. **Clone the repository**:
+   ```bash
+   git clone https://github.com/ouyangtn/brower-use-demo.git
+   cd brower-use-demo
+   ```
+
+2. **Install dependencies**:
+   ```bash
+   pip install -r requirements.txt
+   playwright install
+   ```
+
+3. **Start the server**:
+   ```bash
+   uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
+   ```
+
+4. **Access the interface**:
+   - **Main UI**: http://localhost:8080
+
+### Option 2: Docker Compose
+
+#### Prerequisites
 
 - Docker and Docker Compose installed on your system
 - Anthropic API key
 
-### Setup
+#### Setup
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/anthropics/claude-quickstarts.git
-   cd claude-quickstarts/browser-use-demo
+   git clone https://github.com/ouyangtn/brower-use-demo.git
+   cd brower-use-demo
    ```
 
 2. **Configure environment**:
@@ -45,18 +86,18 @@ This demo implements a custom browser tool that enables Claude to interact with 
    The display resolution is set to 1920x1080 (16:9) for optimal coordinate accuracy.
    - See `.env.example` for more options and coordinate scaling details
 
-### Running with Docker Compose
+3. **Running with Docker Compose**:
 
-```bash
-# For production use:
-docker-compose up --build
+   ```bash
+   # For production use:
+   docker-compose up --build
 
-# For development with file watching (auto-sync changes):
-docker-compose up --build --watch
-```
+   # For development with file watching (auto-sync changes):
+   docker-compose up --build --watch
+   ```
 
-### Access the interfaces:
-   - **Main UI**: http://localhost:8080 (Streamlit interface)
+4. **Access the interfaces**:
+   - **Main UI**: http://localhost:8080
    - **NoVNC Browser View**: http://localhost:6080 (see the browser)
    - **VNC**: Connect any VNC client to localhost:5900
 
@@ -64,14 +105,27 @@ https://github.com/user-attachments/assets/4fb72078-6902-4b63-bcd1-5f2c4cd60582
 
 ## Usage Examples
 
-Once the demo is running, try these prompts in the Streamlit interface:
+Once the demo is running, follow these steps to test the browser automation:
 
-- "Navigate to news.ycombinator.com and tell me the top 3 stories"
-- "Go to google.com and search for 'Anthropic Claude'"
-- "Visit wikipedia.org and find information about artificial intelligence"
-- "Navigate to github.com and search for 'playwright'"
+1. **Create a session**:
+   - Enter your Anthropic API key in the input field
+   - Click "Create Session" button
 
-Note that the current Playwright implementation hits CAPTCHAs when searching Google.com. To avoid this, we recommend that you specify the website in the prompt (ie. navigate to Anthropic.com and search for x).
+2. **Send test messages**:
+   Try these prompts in the chat input field:
+   - "Navigate to news.ycombinator.com and tell me the top 3 stories"
+   - "Go to anthropic.com and search for 'Claude AI'"
+   - "Visit wikipedia.org and find information about artificial intelligence"
+   - "Navigate to github.com and search for 'playwright'"
+
+3. **View browser actions**:
+   - Click "Connect VNC" button to see the browser in real-time
+   - Watch the chat area for progress updates
+
+4. **End session**:
+   - Click "End Session" button when you're done
+
+Note that the current Playwright implementation may hit CAPTCHAs when searching Google.com. To avoid this, we recommend that you specify the website in the prompt (e.g., navigate to Anthropic.com and search for x).
 
 ## Safety Considerations
 
@@ -100,7 +154,13 @@ This demo shows how to build browser automation with Claude using Playwright. Al
 
 - **[browser.py](browser_use_demo/tools/browser.py)** - Main tool with all browser actions
 - **[loop.py](browser_use_demo/loop.py)** - Sampling loop for API calls and response handling
-- **[streamlit.py](browser_use_demo/streamlit.py)** - Chat UI
+- **[app/main.py](app/main.py)** - FastAPI backend with API endpoints
+- **[app/models.py](app/models.py)** - Database models for sessions and messages
+- **[app/schemas.py](app/schemas.py)** - Pydantic schemas for request/response validation
+- **[app/browser_manager.py](app/browser_manager.py)** - Browser instance management
+- **[app/websocket_manager.py](app/websocket_manager.py)** - WebSocket connection management
+- **[app/vnc_manager.py](app/vnc_manager.py)** - VNC server management
+- **[app/static/index.html](app/static/index.html)** - Frontend HTML/JS interface
 - **[browser_tool_utils/](browser_use_demo/browser_tool_utils/)** - JavaScript utilities for DOM extraction, element finding, and form manipulation
 
 ### Core Patterns
@@ -152,7 +212,11 @@ This demo uses a custom tool definition with an explicit input schema, giving yo
 │     Docker Container              │
 │                                   │
 │  ┌─────────────────────────────┐ │
-│  │   Streamlit Interface       │ │  ← User interacts here
+│  │   HTML/JS Frontend          │ │  ← User interacts here
+│  └──────────┬──────────────────┘ │
+│             │                     │
+│  ┌──────────▼──────────────────┐ │
+│  │   FastAPI Backend           │ │  ← API endpoints & WebSocket
 │  └──────────┬──────────────────┘ │
 │             │                     │
 │  ┌──────────▼──────────────────┐ │
@@ -169,6 +233,10 @@ This demo uses a custom tool definition with an explicit input schema, giving yo
 │             │                     │
 │  ┌──────────▼──────────────────┐ │
 │  │   VNC/NoVNC Server          │ │  ← Visual access
+│  └──────────┬──────────────────┘ │
+│             │                     │
+│  ┌──────────▼──────────────────┐ │
+│  │   SQLite/PostgreSQL         │ │  ← Data persistence
 │  └─────────────────────────────┘ │
 └──────────────────────────────────┘
 ```
